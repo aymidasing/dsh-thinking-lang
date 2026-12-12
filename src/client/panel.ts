@@ -36,6 +36,7 @@ export interface SettingsDoc {
 /** UI primitives this plugin can use when the host provides them. / 宿主提供时本插件可用的 UI 原语。 */
 export interface UiPrimitives {
 	Menu?: unknown;
+	SegmentedControl?: unknown;
 	IconChevronDownOutlineRegular?: unknown;
 	IconChevronDownOutline14?: unknown;
 	[key: string]: unknown;
@@ -294,14 +295,17 @@ function createReminderPicker(primitives: UiPrimitives | undefined) {
 }
 
 /**
- * Build the extra-injection picker: on or off.
- * 构建额外注入选择器：开启或关闭。
+ * Build the extra-injection control: a host segmented control when the host
+ * offers one, otherwise the Menu fallback.
+ * 构建额外注入控件：宿主提供分段控件时用它，否则退回 Menu。
  *
- * It shares the host Menu with the other controls, so the three read as one column.
- * 与另外两个控件共用宿主 Menu，三者在视觉上成一列。
+ * The segmented form matches the host's own two- and three-way settings choices,
+ * so this row reads like the rest of the settings page.
+ * 分段样式与宿主自己的二选一、三选一设置一致，这一行与设置页其余部分同款。
  */
 function createExtraPicker(primitives: UiPrimitives | undefined) {
 	const Menu = primitives?.Menu;
+	const Segmented = primitives?.SegmentedControl;
 	const Chevron =
 		primitives?.IconChevronDownOutlineRegular ??
 		primitives?.IconChevronDownOutline14 ??
@@ -311,13 +315,35 @@ function createExtraPicker(primitives: UiPrimitives | undefined) {
 		const { doc, t, settings, disabled = false } = props;
 		const [open, setOpen] = useState<boolean>(false);
 		const { failed, save } = useSettingWriter(doc, FIELD_EXTRA);
+		const choose = (id: string): void => {
+			if (!disabled) void save(id === "on");
+		};
+
+		if (Segmented !== undefined) {
+			return pickerWithError(
+				h(Segmented, {
+					id: "dsh-thinking-lang-extra",
+					label: t("extraHeading"),
+					value: settings.extraInjection ? "on" : "off",
+					disabled,
+					options: [
+						{ value: "on", label: t("extraOn") },
+						{ value: "off", label: t("extraOff") }
+					],
+					onChange: choose
+				}),
+				failed,
+				t
+			);
+		}
+
 		const items = [
 			{ id: "on", label: t("extraOn") },
 			{ id: "off", label: t("extraOff") }
 		];
 		const close = (): void => setOpen(false);
-		const choose = (id: string): void => {
-			if (!disabled) void save(id === "on");
+		const pick = (id: string): void => {
+			choose(id);
 			close();
 		};
 		const picker = h(
@@ -342,7 +368,7 @@ function createExtraPicker(primitives: UiPrimitives | undefined) {
 					align: "end",
 					portal: true,
 					onClose: close,
-					onSelect: choose
+					onSelect: pick
 				})
 			: picker;
 		return pickerWithError(control, failed, t);
