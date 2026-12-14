@@ -28,8 +28,12 @@ export default defineConfig({
 	target: "es2022",
 	treeshake: true,
 	dts: false,
-	external: manifest.dsh?.client?.external ?? [],
+	deps: {
+		neverBundle: manifest.dsh?.client?.external ?? []
+	},
+	outDir: "client",
+	clean: false,
 	outputOptions: {
-		file: "client/client.raw.cjs"
+		entryFileNames: "client.raw.cjs"
 	}
 });
