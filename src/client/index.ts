@@ -9,6 +9,7 @@
  * 一个条目——紧邻宿主自身的语言设置项下方。
  */
 import { SETTINGS_NAMESPACE } from "../core.js";
+import { registerChatFilter, type ClientSlots } from "./chat.js";
 import { dictionaries, type Dict } from "./locales.js";
 import { createConfigCard, createRow, mountRowStyles, type SettingsDoc, type UiPrimitives } from "./panel.js";
 
@@ -54,10 +55,7 @@ interface UiContext {
 	get(name: string): unknown;
 	effect(fn: () => (() => void) | void, label?: string): unknown;
 	inject(names: string[], callback: (ctx: UiContext) => void): unknown;
-	slots: {
-		inject(name: string, callback: () => unknown): () => void;
-		register(options: Record<string, unknown>, component: unknown): () => void;
-	};
+	slots: ClientSlots;
 }
 
 /**
@@ -96,6 +94,7 @@ function report(ctx: UiContext, message: string, error?: unknown): void {
  * 注册字典、绑定设置文档，并登记「通用」页上的设置行。
  */
 export function apply(ctx: UiContext): void {
+	registerChatFilter(ctx.slots);
 	ctx.inject(["configForms", "locale"], (uiCtx) => {
 		const forms = uiCtx.get("configForms") as ConfigFormsService | undefined;
 		const locale = uiCtx.get("locale") as LocaleService | undefined;

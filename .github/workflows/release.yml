@@ -41,11 +41,16 @@ jobs:
       # version its own manifest denies.
       # tag 与 package.json 不一致时，资产的版本号会与包内清单互相矛盾。
       - name: Check the tag against package.json
+        id: version
         run: |
           expected="v$(node -p "require('./package.json').version")"
           if [ "$expected" != "$GITHUB_REF_NAME" ]; then
             echo "tag $GITHUB_REF_NAME does not match package.json version $expected"
             exit 1
+          fi
+          notes="docs/releases/$GITHUB_REF_NAME.md"
+          if [ -f "$notes" ]; then
+            echo "notes=$notes" >> "$GITHUB_OUTPUT"
           fi
 
       - run: npm ci
@@ -55,7 +60,7 @@ jobs:
       # The published tarball carries no build script, so pnpm never asks for
       # build approval on install; this step produces the artifacts it contains.
       # 发布包不带构建脚本，安装时 pnpm 不会要求构建授权；产物由这一步生成。
-      - run: npm run build
+      - run: npm test
 
       - run: npm pack
 
@@ -82,4 +87,5 @@ jobs:
           files: |
             dsh-thinking-lang-*.tgz
             dsh-thinking-lang.tgz
-          generate_release_notes: true
+          body_path: ${{ steps.version.outputs.notes }}
+          generate_release_notes: ${{ steps.version.outputs.notes == '' }}

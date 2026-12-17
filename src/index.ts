@@ -5,15 +5,14 @@
  * Injection shape (see README for the reasoning):
  * 注入形态（设计理由见 README）：
  *
- *   section  order  1  →  the authoritative rule, once per session
+ *   section  order  1  →  the language rule, re-evaluated on each assembly
  *   pre-step step 1  →  a short reminder at the head of the batch, at most once per turn
  *                        (interval configurable, default 30 min)
- *   pre-step step 1  →  the closing rule, folded into the skill catalogue or sent
- *                        as its own message when extra injection is on
+ *   pre-step         →  extra reminder with the head, or at every step's end in enhanced mode
  *
- *   section  order  1  →  权威规则，每会话组装一次
+ *   section  order  1  →  语言规则，每次组装时重新求值
  *   pre-step step 1  →  批次开头的短提醒，每轮最多一次（间隔可配置，默认 30 分钟）
- *   pre-step step 1  →  收尾规则，额外注入开启时折进技能目录，或独立发送
+ *   pre-step         →  额外提醒跟随前置提醒，增强模式下改为每步末尾独立发送
  *
  * The host context is described by a local structural interface rather than the
  * `@deepseek-ai/cordis` type, so this package carries no DSH type dependency.
@@ -26,6 +25,7 @@ import {
 	AUTO,
 	DEFAULT_REMINDER_MINUTES,
 	DEFAULTS,
+	FIELD_ENHANCED,
 	FIELD_EXTRA,
 	FIELD_LANGUAGE,
 	FIELD_REMINDER,
@@ -116,8 +116,8 @@ function labelled<T>(node: z<T>, label: string | undefined): z<T> {
 }
 
 /**
- * Build the durable settings schema for the single language field.
- * 为唯一的语言字段构建持久化设置 schema。
+ * Build the durable settings schema for the plugin.
+ * 构建插件的持久化设置 schema。
  *
  * Language options carry the native name as their schema description, so the
  * picker can be rendered from the registered schema instead of a second copy.
@@ -129,7 +129,8 @@ function buildSchema(): z<ThinkingSettings> {
 	return z.object({
 		[FIELD_LANGUAGE]: live(z.union(choices).default(AUTO)),
 		[FIELD_REMINDER]: live(z.number().default(DEFAULT_REMINDER_MINUTES)),
-		[FIELD_EXTRA]: live(z.boolean().default(DEFAULTS.extraInjection))
+		[FIELD_EXTRA]: live(z.boolean().default(DEFAULTS.extraInjection)),
+		[FIELD_ENHANCED]: live(z.boolean().default(DEFAULTS.enhancedMode))
 	});
 }
 
@@ -261,6 +262,7 @@ function currentSettings(reader: Reader): ThinkingSettings {
 /** One pre-step payload slice this entry reads. / 本入口读取的 pre-step 载荷切片。 */
 interface PreStepPayload {
 	agent: { session: { id: string } };
+	messages: readonly unknown[];
 	turn: number;
 	step: number;
 	signal: AbortSignal;
@@ -296,12 +298,14 @@ interface HostContext {
  * the injection and the host restores it like any other user message.
  * 消息以本插件为来源，会话日志因此能归属这次注入，宿主也像普通用户消息一样恢复它。
  */
-function reminderMessage(text: string): Record<string, unknown> {
+function reminderMessage(text: string, enhancedTail = false): Record<string, unknown> {
 	return {
 		id: randomUUID(),
 		role: "user",
 		content: [{ type: "text", text }],
-		source: { kind: name, form: "snapshot", sections: [{ name, text }] }
+		// Chat can omit just this row without guessing from the language or the current settings.
+		// 聊天页只根据来源标记隐藏增强提醒，不依赖语言或当前设置。
+		source: { kind: name, form: "snapshot", sections: [{ name, text }], ...(enhancedTail && { enhancedTail }) }
 	};
 }
 
@@ -320,9 +324,8 @@ function prefixPrompt(message: Record<string, unknown>, text: string): Record<st
  * Attach the rule to this batch's skill catalogue, or append a plugin-owned message last.
  * 把规则加到当前批次的技能目录；没有目录时在批次末尾追加一条本插件来源的消息。
  *
- * The fallback lands after every other injected message, so the closing rule stays
- * the last thing the model reads even when no catalogue was sent.
- * 回退的那条落在全部注入消息之后，因此没有技能目录时，收尾规则仍是模型最后读到的一句。
+ * The fallback follows the other messages admitted by pre-step listeners.
+ * 回退的那条放在其他 pre-step 监听器提交的消息之后。
  */
 function withClosingReminder(messages: Array<Record<string, unknown>>, text: string): Array<Record<string, unknown>> {
 	const index = messages.findIndex((message) => asSection(message.source)?.kind === "skill-catalog");
@@ -337,7 +340,7 @@ function withClosingReminder(messages: Array<Record<string, unknown>>, text: str
  * 注册设置消费方、提示词段，以及每轮一次的提醒。
  */
 export function apply(ctx: HostContext): void {
-	/** Latest reminder time per session, in process memory. / 每个会话最近一次提醒时间，存于进程内存。 */
+	/** Latest opening reminder per session. / 每个会话最近一次前置提醒的时间。 */
 	const lastReminderAt = new Map<string, number>();
 
 	ctx.inject(["systemPrompt", "settings"], (promptCtx) => {
@@ -370,27 +373,39 @@ export function apply(ctx: HostContext): void {
 		});
 
 		/**
-		 * Wrap the batch in two reminders: one before the prompt, one after every injection.
-		 * 用两条提醒夹住批次：一条在提问之前，一条在全部注入之后。
+		 * Only the first step can send the timed reminder. Enhanced mode also
+		 * closes tool continuations, including those with no new inbox messages.
+		 * 定时提醒仅在首步发出。增强模式也覆盖工具返回后没有新输入的续步。
 		 */
 		const rewrite = async (payload: PreStepPayload, next: () => Promise<PreStepDecision>) => {
 			const decision = await next();
-			if (decision.kind !== "enter" || payload.signal.aborted || payload.step !== 1 || decision.messages.length === 0) return decision;
+			if (decision.kind !== "enter" || payload.signal.aborted) return decision;
+			// Match DSH's no-request cases. Never revive an empty first step or a filtered input.
+			// 跟随宿主的空步骤判断，避免让空首步或被过滤的输入触发请求。
+			if (decision.messages.length === 0 && (payload.step === 1 || payload.messages.length > 0)) return decision;
 			const settings = currentSettings(reader());
 			const delay = reminderDelayMs(settings.reminderMinutes);
 			if (delay === REMINDER_OFF) return decision;
+			const enhanced = settings.extraInjection && settings.enhancedMode;
+			if (payload.step !== 1 && !enhanced) return decision;
+
+			const sessionId = payload.agent.session.id;
+			const previous = lastReminderAt.get(sessionId);
 			const now = Date.now();
-			const previous = lastReminderAt.get(payload.agent.session.id);
-			if (delay > 0 && previous !== undefined && now - previous < delay) return decision;
-			const head = reminderText(settings.language);
-			if (head === "") return decision;
-			lastReminderAt.set(payload.agent.session.id, now);
-			// The closing rule rides on the same switch as the reminder: turning the
-			// reminder off skips this whole listener, so both injections stop together.
-			// 收尾规则与提醒共用一个开关：提醒关闭时本段不执行，两处注入一起停。
+			const due = payload.step === 1 && (delay === 0 || previous === undefined || now - previous >= delay);
+			if (!due && !enhanced) return decision;
+
+			let messages = decision.messages;
+			const head = due ? reminderText(settings.language) : "";
+			if (head) {
+				messages = [reminderMessage(head), ...messages];
+				lastReminderAt.set(sessionId, now);
+			}
 			const tail = settings.extraInjection ? tailText(settings.language) : "";
-			const messages = tail === "" ? decision.messages : withClosingReminder(decision.messages, tail);
-			return { ...decision, messages: [reminderMessage(head), ...messages] };
+			if (tail) {
+				messages = enhanced ? [...messages, reminderMessage(tail, true)] : withClosingReminder(messages, tail);
+			}
+			return messages === decision.messages ? decision : { ...decision, messages };
 		};
 
 		/**

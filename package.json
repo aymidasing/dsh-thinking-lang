@@ -1,6 +1,6 @@
 {
   "name": "dsh-thinking-lang",
-  "version": "1.0.9",
+  "version": "1.1.0",
   "description": "DSH plugin: set the agent's reasoning language (Settings → General)",
   "license": "MIT",
   "repository": {
@@ -47,7 +47,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit",
     "build": "tsc -p tsconfig.json && npm run build:client",
     "build:client": "node node_modules/tsdown/dist/run.mjs && node scripts/wrap-client-bundle.mjs",
-    "check": "npm run typecheck && npm run build"
+    "test": "npm run build && node --test tests/reminders.test.mjs",
+    "check": "npm run typecheck && npm test"
   },
   "dsh": {
     "bundle": {
@@ -67,10 +68,10 @@
     }
   },
   "devDependencies": {
-    "@deepseek-ai/schemastery": "^3.18.1",
-    "@types/node": "^24.0.0",
-    "tsdown": "^0.22.14",
-    "typescript": "^5.9.0"
+    "@deepseek-ai/schemastery": "^3.20.1",
+    "@types/node": "^26.6.12",
+    "tsdown": "^0.23.10",
+    "typescript": "^7.0.2"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-client-ui-primitives": ">=0.1.0-rc.1 <0.2.0-0 || >=0.2.0-rc.1 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0",

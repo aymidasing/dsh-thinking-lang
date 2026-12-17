@@ -8,13 +8,13 @@
  *
  *   - {@link sectionText} goes in as a `systemPrompt.section`: the authoritative
  *     rule, re-evaluated per assembly and committed when its text changes.
- *   - {@link reminderText} goes in through the per-turn pre-step reminder:
- *     re-evaluated on every model call and injected at most once per turn.
+ *   - {@link reminderText} opens a turn when due. {@link tailText} follows its
+ *     schedule in normal mode and closes each step in enhanced mode.
  *
  *   - {@link sectionText} 作为 `systemPrompt.section` 注入：权威规则，每次组装
  *     重新求值，文本变化时才提交。
- *   - {@link reminderText} 由每轮一次的 pre-step 提醒注入：每次模型调用重新求值，
- *     每轮最多注入一次。
+ *   - {@link reminderText} 按间隔在轮次开始时注入。{@link tailText} 默认跟随前置提醒，
+ *     增强模式下改为在每一步末尾注入。
  *
  * Locale resolution is delegated to the platform's own `Intl.Locale` rather than
  * to a hand-rolled BCP-47 parser: the runtime already knows how to split a tag
@@ -36,7 +36,7 @@ export interface Language {
 	section: string;
 	/** The short reminder written in this language for the head of the batch. / 写在批次开头的短提醒。 */
 	reminder: string;
-	/** The short reminder written for the last message of the request. / 写在请求末尾的短提醒。 */
+	/** Extra reminder for the skill catalogue or the end of a step. / 技能目录或步骤末尾的额外提醒。 */
 	tail: string;
 }
 
@@ -58,21 +58,21 @@ export const CATALOGUE: readonly Language[] = [
 		nativeName: "简体中文",
 		section: "推理规则：思考、推理与规划一律使用简体中文。",
 		reminder: "注意：思考、推理与规划用简体中文，即使上文不是",
-		tail: "下文请使用简体中文思考"
+		tail: "下文请使用简体中文推理"
 	},
 	{
 		tag: "zh-TW",
 		nativeName: "繁體中文",
 		section: "推理規則：思考、推理與規劃一律使用繁體中文。",
 		reminder: "注意：思考、推理與規劃用繁體中文，即使上文不是",
-		tail: "下文請使用繁體中文思考"
+		tail: "下文請使用繁體中文推理"
 	},
 	{
 		tag: "en",
 		nativeName: "English",
 		section: "Reasoning rules: think, reason, and plan in English.",
 		reminder: "Note: think, reason, and plan in English, even if the text above is not",
-		tail: "Think in English from here on"
+		tail: "Reason in English from here on"
 	}
 ];
 
@@ -93,6 +93,9 @@ export const FIELD_REMINDER = "reminderMinutes";
 
 /** The extra-injection field this plugin stores. / 本插件保存的额外注入字段。 */
 export const FIELD_EXTRA = "extraInjection";
+
+/** Put a closing reminder on every model step. / 每个模型步骤都追加收尾提醒。 */
+export const FIELD_ENHANCED = "enhancedMode";
 
 /** Reminder value that disables the per-turn reminder. / 关闭每轮提醒的取值。 */
 export const REMINDER_OFF = -1;
@@ -120,19 +123,18 @@ export interface ThinkingSettings {
 	 * 注入，1–1440 为最小间隔。
 	 */
 	reminderMinutes: number;
-	/**
-	 * Whether the closing rule is also folded into the skill catalogue. It only
-	 * applies while the reminder is on.
-	 * 是否把收尾规则同时折进技能目录；仅在提醒开启时生效。
-	 */
+	/** Allow closing reminders while reminders are on. / 提醒开启时允许额外注入。 */
 	extraInjection: boolean;
+	/** Append the closing rule on every step while extra injection is enabled. / 允许额外注入时每步都追加收尾规则。 */
+	enhancedMode: boolean;
 }
 
 /** Configuration applied when the fields are absent. / 字段缺失时采用的配置。 */
 export const DEFAULTS: ThinkingSettings = {
 	language: AUTO,
 	reminderMinutes: DEFAULT_REMINDER_MINUTES,
-	extraInjection: true
+	extraInjection: true,
+	enhancedMode: false
 };
 
 /** A minimal read handle over the host settings service. / 宿主设置服务的最小读取句柄。 */
@@ -239,10 +241,6 @@ function tagForLocale(raw: unknown): string | undefined {
 	return undefined;
 }
 
-/**
- * Coerce an untrusted settings section into a complete configuration.
- * 把不可信的设置段强制转换为完整配置。
- */
 /** Clamp one untrusted reminder value into the accepted range; any negative value disables it. / 把不可信的提醒值收敛到允许范围；负数一律视为关闭。 */
 function normalizeReminder(raw: unknown): number {
 	const numeric = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN;
@@ -269,13 +267,15 @@ export function reminderDelayMs(minutes: number): number {
 	return minutes * 60_000;
 }
 
+/** Fill in missing settings, keeping enhanced mode opt-in for existing installations. / 补全配置，旧版升级后默认不开启增强模式。 */
 export function normalizeSettings(raw: unknown): ThinkingSettings {
 	const section = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : undefined;
 	const stored = section?.[FIELD_LANGUAGE];
 	return {
 		language: typeof stored === "string" && stored !== "" ? stored : DEFAULTS.language,
 		reminderMinutes: normalizeReminder(section?.[FIELD_REMINDER]),
-		extraInjection: normalizeExtra(section?.[FIELD_EXTRA])
+		extraInjection: normalizeExtra(section?.[FIELD_EXTRA]),
+		enhancedMode: section?.[FIELD_ENHANCED] === true || section?.[FIELD_ENHANCED] === "true"
 	};
 }
 
@@ -323,8 +323,8 @@ export function reminderText(code: string): string {
 }
 
 /**
- * Build the closing reminder appended as the request's last message.
- * 生成追加在请求最后一条消息里的收尾提醒。
+ * Build the closing reminder for this step.
+ * 生成本步的收尾提醒。
  */
 export function tailText(code: string): string {
 	return languageOf(code)?.tail ?? "";

@@ -10,25 +10,31 @@
 
 | | `systemPrompt.section` | `agent/pre-step` 提醒 |
 |---|---|---|
-| 由谁生成 | [`sectionText`](src/core.ts) | [`reminderText`](src/core.ts) |
-| 内容 | 完整规则句 | 一句短提醒 |
+| 由谁生成 | [`sectionText`](src/core.ts) | [`reminderText` 和 `tailText`](src/core.ts) |
+| 内容 | 完整规则句 | 前置提醒和可选的额外提醒 |
 | 注入形态 | 系统提示词的一段 | 批次开头的一条插件消息，可在技能目录或批次末尾加一条额外提醒 |
-| 频率 | 每会话组装一次（文本变化时提交） | 每轮第一步，且距上次 ≥ 提醒间隔（默认 30 分钟） |
+| 频率 | 每步组装，文本变化时提交 | 前置提醒只在首步按间隔发送。增强模式下额外提醒每步发送 |
 | 顺序 | `order: 1`，紧跟 persona | `prepend` 注册，晚于其它 pre-step 注入 |
 
 ### 实际注入的文本
 
 文本由 [`src/core.ts`](src/core.ts) 的 `CATALOGUE` 提供，每种语言一份、**用该语言书写**：
 
-| 语言 | section（规则句） | reminder（批次开头） | tail（请求末尾） |
+| 语言 | section（规则句） | reminder（批次开头） | tail（额外提醒） |
 |---|---|---|---|
-| 简体中文 | 推理规则：思考、推理与规划一律使用简体中文。 | 注意：思考、推理与规划用简体中文，即使上文不是 | 下文请使用简体中文思考 |
-| 繁體中文 | 推理規則：思考、推理與規劃一律使用繁體中文。 | 注意：思考、推理與規劃用繁體中文，即使上文不是 | 下文請使用繁體中文思考 |
-| English | Reasoning rules: think, reason, and plan in English. | Note: think, reason, and plan in English, even if the text above is not | Think in English from here on |
+| 简体中文 | 推理规则：思考、推理与规划一律使用简体中文。 | 注意：思考、推理与规划用简体中文，即使上文不是 | 下文请使用简体中文推理 |
+| 繁體中文 | 推理規則：思考、推理與規劃一律使用繁體中文。 | 注意：思考、推理與規劃用繁體中文，即使上文不是 | 下文請使用繁體中文推理 |
+| English | Reasoning rules: think, reason, and plan in English. | Note: think, reason, and plan in English, even if the text above is not | Reason in English from here on |
 
 改文本改 `CATALOGUE`，再 `npm run build`。
 
 section 的 `order: 1` 紧跟 persona。前置提醒作为一条插件消息插在批次最前。`agent/pre-step` 监听器在 `agent/created` 时重新 `prepend`，从而在其他监听器追加消息后处理完整批次。
+
+### 独占系统提示词的预设
+
+DSH 在组装系统提示词时，如果某个生效的 section 声明了 `complete: true`，就只保留这个 section，其他段包括 `app:tk-lang` 都会被覆盖。改变 `order` 无法保留这些段。DSH 0.3.0-rc.3 的 Chat 和 Minimal 预设使用了这一配置。插件尊重宿主的组装结果。
+
+`agent/pre-step` 提醒仍可用。在这些预设下，关闭提醒会使新会话收不到语言指令。切换语言不会重置计时，已有会话要等到下一次提醒才会收到新语言指令。增强模式下，下一步就会使用新的 `tail`。
 
 ### 提醒间隔
 
@@ -36,23 +42,31 @@ section 的 `order: 1` 紧跟 persona。前置提醒作为一条插件消息插�
 
 | 值 | 含义 |
 |---|---|
-| 负数 | 关闭每轮提醒（规范化后统一写成 `-1`） |
-| `0` | 每个对话轮次的第一步都提醒 |
-| `1–1440` | 两次提醒之间的最小分钟数，默认 `30` |
+| 负数 | 关闭所有提醒，包括增强模式（规范化后统一写成 `-1`） |
+| `0` | 每轮首步都发前置提醒 |
+| `1–1440` | 两次前置提醒之间的最小分钟数，默认 `30` |
 
 宿主端由 [`reminderDelayMs`](src/core.ts) 换算；客户端在插件详情页的配置卡片里修改，两处读写同一份设置文档。
 
 ### 额外提醒注入
 
-存储字段是 `extraInjection`（布尔，默认 `true`）。如果本批次包含 `skill-catalog`，插件把额外提醒加到目录正文之前。如果目录缺席，插件在批次末尾追加一条独立消息，并在会话日志中标记为插件来源。
+存储字段是 `extraInjection`（布尔，默认 `true`）。默认模式下，额外提醒跟随前置提醒发送。如果本批次包含 `skill-catalog`，插件把额外提醒加到目录正文之前。如果目录缺席，插件在批次末尾追加一条独立消息，并在会话日志中标记为插件来源。
 
-它跟着提醒间隔联动：`reminderMinutes` 为负数时，整个 `agent/pre-step` 监听器提前返回，两处注入一起停；客户端对应地把这一行置灰。
+### 增强模式
+
+`enhancedMode` 默认值为 `false`，旧配置无需迁移。仅当 `reminderMinutes >= 0` 且 `extraInjection` 开启时，此项可用。上级开关停用时界面置灰，保留已保存的偏好。
+
+开启后，每次进入模型步骤时，插件在本步消息末尾追加一条独立的 `tail`，跳过技能目录前缀。前置提醒仍使用原来的计时。消息归属于 `ay-dsh-tk-lang`，保留在会话记录里，用户原文和工具结果保持不变。
+
+宿主仅为增强模式的收尾消息写入 `source.enhancedTail: true`。[聊天页过滤器](src/client/chat.ts) 在 `conversation.chat.node` 的 `context` 插槽中同时检查来源和标记，匹配时返回空节点，其余交给 DSH 原组件。它监听组件注册和卸载，遇到其他上下文渲染器时让出插槽。过滤器不按文本或当前开关猜测历史消息的用途，也不修改轨迹视图。
+
+工具结果已由宿主写入会话，续步的收件箱和待追加消息都可能为空。这时仍需发送 `tail`。空首步、输入被其他监听器全部过滤的空批次、被拒绝或已取消的步骤都跳过。DSH 同一步内的请求重试复用已提交消息。
 
 ---
 
-## Token 开销（实测）
+## 旧版 Token 开销与效果
 
-用 DeepSeek V4 词表实测（不计特殊 token）：
+下表使用旧版「思考」措辞和 DeepSeek V4 词表，不计特殊 token。新措辞和增强模式尚未重新测量。
 
 | 语言 | section（每会话一次） | 前置提醒（每提醒轮次） | 额外提醒（每提醒轮次） |
 |---|---|---|---|
@@ -60,9 +74,7 @@ section 的 `order: 1` 紧跟 persona。前置提醒作为一条插件消息插�
 | 繁體中文 | 13 | 14 | 6 |
 | English | 13 | 18 | 6 |
 
-前置提醒是一条独立的用户消息，额外提醒只改 `skill-catalog` 的 `content[0]`、不新增消息，所以后者便宜。按默认 30 分钟间隔、100 轮算，一个会话约 50 次提醒、合计约 1000–1300 token。**换语言对每轮开销几乎没有影响**。
-
-旧版只有一条 10 token 的提醒；现在为了压住英文正文拆成 14 + 6（简体中文）。
+增强模式的额外提醒数量取决于模型步骤数。一轮内多次调用工具时，额外开销会随步骤数增加。
 
 ### 效果数据
 
@@ -90,7 +102,7 @@ DeepSeek 的上下文缓存自动生效、无需改代码，但它**只认从第
 
 差价是 **50 倍**（`deepseek-flash` 空闲时段：命中 0.02 元 / 百万 token，未命中 1 元 / 百万 token；高峰时段同样 50 倍。见[模型 & 价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)）。切换的代价仍是一次性的，从下一轮起恢复命中。
 
-**实用建议**：选定一种语言就别频繁来回切，尤其别在一轮对话中间切。切换不影响正确性，只影响钱。
+频繁切换语言可能降低缓存命中率。改变推理语言也可能影响智能体的最终回答，目前尚未实测这一影响。
 
 ---
 
@@ -98,7 +110,7 @@ DeepSeek 的上下文缓存自动生效、无需改代码，但它**只认从第
 
 ```bash
 npm install
-npm run check     # typecheck + build
+npm run check     # 类型检查、构建、提醒行为测试
 ```
 
 构建分两段：
@@ -108,9 +120,11 @@ npm run check     # typecheck + build
 
 选 CommonJS 是为了让产物天生就是 `require(...)` 形态——DSH 的客户端工厂只提供 `require`，若先打成 ESM 就还得事后用正则把导入语句改回来。
 
-Node（构建）需要 `^22.18.0 || >=24.11.0`；插件运行时不依赖本机 Node。
+构建时使用 tsdown 支持的 Node 版本 `^22.18.0 || ^24.11.0 || >=26.0.0`。发布工作流使用 Node 24。插件运行时不依赖本机 Node。
 
-打包与发版：先 `npm run build`，再 `npm pack` 产出 `dsh-thinking-lang-<version>.tgz`；[`scripts/verify-pack.mjs`](scripts/verify-pack.mjs) 校验它带着运行时要加载的文件。发版流程是改 [`package.json`](package.json) 的 `version` → 提交 → `git tag v<version>` → 推送 tag；工作流会构建、校验、发布到 npm（OIDC trusted publishing，不需要 token），并把附件传到该 tag 的 Release，tag 与 `version` 不一致时直接失败。工作流还会上传一个固定名副本 `dsh-thinking-lang.tgz`，供 `releases/latest/download/dsh-thinking-lang.tgz` 这个永远指向最新版本的地址使用。发布包不带 `prepack`/`prepare`，所以 `dsh plugin add` 安装时不会触发 pnpm 的构建授权。
+打包前运行 `npm run check`。用 `npm pack` 生成 `dsh-thinking-lang-<version>.tgz`，再运行 `node scripts/verify-pack.mjs` 检查运行时文件。
+
+发布时同步更新 `package.json` 和 `package-lock.json` 的版本号，把面向用户的更新说明写入 `docs/releases/v<version>.md`。提交并推送后，创建并推送 `v<version>` 标签。工作流会核对版本、构建、测试、校验、通过 OIDC 发布到 npm，并把版本包及固定名副本 `dsh-thinking-lang.tgz` 上传到 GitHub Release。缺少对应的文档时，工作流使用 GitHub 自动生成的说明。
 
 ## 从源码装（开发用）
 
@@ -133,6 +147,7 @@ dsh plugin --profile desktop add "$PWD"
 | [`src/core.ts`](src/core.ts) | 语言目录、配置归一化、两份提示词生成。**纯函数，无宿主依赖**，客户端与宿主端共用。locale 解析走平台自带的 `Intl.Locale` |
 | [`src/index.ts`](src/index.ts) | 宿主入口：Config schema、section 与 pre-step 提醒注册、语言解析（含操作系统语言探测） |
 | [`src/client/index.ts`](src/client/index.ts) | 客户端入口：在 `settings.general.item` 插槽注册设置行，在 `plugins.bundle.config` 插槽注册配置卡片 |
+| [`src/client/chat.ts`](src/client/chat.ts) | 在兼容的默认聊天页中隐藏带增强标记的收尾提醒 |
 | [`src/client/panel.ts`](src/client/panel.ts) | 设置行与插件详情页配置卡片的控件、样式 |
 | [`src/client/locales.ts`](src/client/locales.ts) | 界面文案（简 / 英） |
 | [`cordis.patch.yml`](cordis.patch.yml) | bundle patch，登记宿主入口 |
@@ -173,4 +188,5 @@ dsh plugin --profile desktop add "$PWD"
 - **没有聊天命令**：切换语言只走设置页。如需 `/thinking-language`，可参照 `dsh-thinking-language` 的命令实现补上。
 - **`auto` 依赖运行时能报出系统语言**：Linux/macOS 走环境变量，Windows 走 `Intl`。两者都拿不到时会静默落到界面语言，再不行才是 `zh-CN`。
 - **插件 id 与设置命名空间**：两者都是 `ay-dsh-tk-lang`，占的是一套自有命名；包名 `dsh-thinking-lang` 与 `dsh-thinking-language` 这类仍然相似，注意区分。功能重复的插件同时装上时，设置页会各插一行、各自注入提示词。
-- **注入只提高概率，不保证结果**：用户消息首行不是所选语言（英文开场、纯图片或附件）时，实测约 30%（仅前置提醒）/ 70%（含额外注入）按所选语言思考。需要稳定拿到目标语言的思考内容，请改用官方思考过程翻译插件。
+- **预设可覆盖系统提示词**。参见[独占系统提示词的预设](#独占系统提示词的预设)。
+- **`deepseek-1214` 对提示词中的语言要求遵循较差，插件效果不明显。** 旧版数据仅供参考。改变推理语言可能影响智能体的回答，尚未实测。若优先考虑阅读时的语言稳定性，推荐使用 [`@deepseek-ai/dsh-experimental-cot-translation-bundle`](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/experimental/cot-translation-bundle/README.zh.md) 翻译展开的思考内容。

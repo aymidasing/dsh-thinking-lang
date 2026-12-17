@@ -33,10 +33,12 @@ export interface Dict {
 	extraHeading: string;
 	/** Extra-injection row description. / 额外注入行的说明。 */
 	extraDescription: string;
-	/** Label of the enabled option. / 开启选项的标签。 */
-	extraOn: string;
-	/** Label of the disabled option. / 关闭选项的标签。 */
-	extraOff: string;
+	/** Enhanced mode row. / 增强模式设置行。 */
+	enhancedHeading: string;
+	enhancedDescription: string;
+	/** Choices shared by both toggles. / 两个开关共用的选项。 */
+	toggleOn: string;
+	toggleOff: string;
 	/** Message shown when a write fails. / 写入失败时显示的提示。 */
 	saveError: string;
 }
@@ -47,16 +49,18 @@ export const zh: Dict = {
 	description: "内部推理与规划使用的语言。「自动」优先跟随操作系统语言，其次是界面语言。",
 	autoLabel: "自动",
 	reminderHeading: "提醒间隔",
-	reminderDescription: "两次提醒之间的最小间隔；关闭后只保留系统提示里的规则。",
+	reminderDescription: "两次前置提醒之间的最短间隔。关闭后停用所有提醒。",
 	reminderOff: "关闭",
 	reminderTurn: "每轮",
 	reminderCustom: "自定义",
 	reminderUnit: "分钟",
 	reminderCustomHint: "1–1440 分钟",
 	extraHeading: "额外提醒注入",
-	extraDescription: "把额外提醒放进本轮技能目录，没有新目录时独立发送。提醒间隔为「关闭」时停用。",
-	extraOn: "开启",
-	extraOff: "关闭",
+	extraDescription: "默认把额外提醒放在技能目录开头，没有新目录时独立发送。关闭提醒间隔会停用此项。",
+	enhancedHeading: "增强模式",
+	enhancedDescription: "开启额外提醒后可用。每步输入末尾都追加提醒，包括工具返回后。聊天页默认隐藏这些提醒。它们不受分钟间隔限制，仍会消耗输入 token。",
+	toggleOn: "开启",
+	toggleOff: "关闭",
 	saveError: "设置未能保存，请重试。"
 };
 
@@ -67,7 +71,7 @@ export const en: Dict = {
 		"Language used for internal reasoning and planning. Automatic follows the operating-system language first, then the UI language.",
 	autoLabel: "Automatic",
 	reminderHeading: "Reminder interval",
-	reminderDescription: "Minimum gap between reminders. Off keeps only the system-prompt rule.",
+	reminderDescription: "Minimum gap between opening reminders. Off disables all reminders.",
 	reminderOff: "Off",
 	reminderTurn: "Every turn",
 	reminderCustom: "Custom",
@@ -75,9 +79,12 @@ export const en: Dict = {
 	reminderCustomHint: "1–1440 minutes",
 	extraHeading: "Extra reminder injection",
 	extraDescription:
-		"Adds a reminder to the skill catalogue, or sends it separately if no catalogue is sent. Turning reminders off also turns this off.",
-	extraOn: "On",
-	extraOff: "Off",
+		"By default, adds a reminder at the start of the skill catalogue or sends it separately if no catalogue is sent. Requires reminders to be on.",
+	enhancedHeading: "Enhanced mode",
+	enhancedDescription:
+		"Requires extra reminders. Adds a reminder after each step’s input, including tool results. Chat hides these reminders by default. They still use input tokens. The interval applies only to the opening reminder.",
+	toggleOn: "On",
+	toggleOff: "Off",
 	saveError: "Could not save this setting. Try again."
 };
 

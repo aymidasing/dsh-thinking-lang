@@ -25,6 +25,8 @@ export default defineConfig({
 	entry: ["src/client/index.ts"],
 	format: "cjs",
 	platform: "browser",
+	// tsdown defaults CJS to Node. DSH evaluates this factory in the browser.
+	inputOptions: { platform: "browser" },
 	target: "es2022",
 	treeshake: true,
 	dts: false,

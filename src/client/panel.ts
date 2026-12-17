@@ -14,6 +14,7 @@ import {
 	AUTO,
 	CATALOGUE,
 	DEFAULTS,
+	FIELD_ENHANCED,
 	FIELD_EXTRA,
 	FIELD_LANGUAGE,
 	FIELD_REMINDER,
@@ -295,15 +296,10 @@ function createReminderPicker(primitives: UiPrimitives | undefined) {
 }
 
 /**
- * Build the extra-injection control: a host segmented control when the host
- * offers one, otherwise the Menu fallback.
- * 构建额外注入控件：宿主提供分段控件时用它，否则退回 Menu。
- *
- * The segmented form matches the host's own two- and three-way settings choices,
- * so this row reads like the rest of the settings page.
- * 分段样式与宿主自己的二选一、三选一设置一致，这一行与设置页其余部分同款。
+ * Both toggles use the host segmented control and fall back to a Menu.
+ * 两个开关共用宿主的分段控件，旧版宿主回退到菜单。
  */
-function createExtraPicker(primitives: UiPrimitives | undefined) {
+function createTogglePicker(primitives: UiPrimitives | undefined) {
 	const Menu = primitives?.Menu;
 	const Segmented = primitives?.SegmentedControl;
 	const Chevron =
@@ -311,10 +307,17 @@ function createExtraPicker(primitives: UiPrimitives | undefined) {
 		primitives?.IconChevronDownOutline14 ??
 		primitives?.IconChevronDownOutlineMedium;
 
-	return function ExtraPicker(props: Binding & { settings: ThinkingSettings; disabled?: boolean }): unknown {
-		const { doc, t, settings, disabled = false } = props;
+	return function TogglePicker(props: Binding & {
+		settings: ThinkingSettings;
+		field: typeof FIELD_EXTRA | typeof FIELD_ENHANCED;
+		disabled: boolean;
+	}): unknown {
+		const { doc, t, settings, field, disabled } = props;
+		const extra = field === FIELD_EXTRA;
+		const selected = settings[field] ? "on" : "off";
+		const title = t(extra ? "extraHeading" : "enhancedHeading");
 		const [open, setOpen] = useState<boolean>(false);
-		const { failed, save } = useSettingWriter(doc, FIELD_EXTRA);
+		const { failed, save } = useSettingWriter(doc, field);
 		const choose = (id: string): void => {
 			if (!disabled) void save(id === "on");
 		};
@@ -322,13 +325,13 @@ function createExtraPicker(primitives: UiPrimitives | undefined) {
 		if (Segmented !== undefined) {
 			return pickerWithError(
 				h(Segmented, {
-					id: "dsh-thinking-lang-extra",
-					label: t("extraHeading"),
-					value: settings.extraInjection ? "on" : "off",
+					id: extra ? "dsh-thinking-lang-extra" : "dsh-thinking-lang-enhanced",
+					label: title,
+					value: selected,
 					disabled,
 					options: [
-						{ value: "on", label: t("extraOn") },
-						{ value: "off", label: t("extraOff") }
+						{ value: "on", label: t("toggleOn") },
+						{ value: "off", label: t("toggleOff") }
 					],
 					onChange: choose
 				}),
@@ -338,8 +341,8 @@ function createExtraPicker(primitives: UiPrimitives | undefined) {
 		}
 
 		const items = [
-			{ id: "on", label: t("extraOn") },
-			{ id: "off", label: t("extraOff") }
+			{ id: "on", label: t("toggleOn") },
+			{ id: "off", label: t("toggleOff") }
 		];
 		const close = (): void => setOpen(false);
 		const pick = (id: string): void => {
@@ -353,10 +356,11 @@ function createExtraPicker(primitives: UiPrimitives | undefined) {
 				className: "dsh_desk_lang_picker",
 				"aria-haspopup": "menu",
 				"aria-expanded": open,
+				"aria-label": title,
 				disabled,
 				onClick: (): void => setOpen((value: boolean) => !value)
 			},
-			settings.extraInjection ? t("extraOn") : t("extraOff"),
+			settings[field] ? t("toggleOn") : t("toggleOff"),
 			Chevron === undefined ? null : h(Chevron, { className: "dsh_desk_lang_chevron" })
 		);
 		const control = Menu
@@ -364,7 +368,7 @@ function createExtraPicker(primitives: UiPrimitives | undefined) {
 					open: open && !disabled,
 					anchor: picker,
 					items,
-					selectedId: settings.extraInjection ? "on" : "off",
+					selectedId: selected,
 					align: "end",
 					portal: true,
 					onClose: close,
@@ -409,15 +413,26 @@ export function createRow(primitives: UiPrimitives | undefined): (props: Binding
 export function createConfigCard(primitives: UiPrimitives | undefined): (props: Binding & { view?: string }) => unknown {
 	const LanguagePicker = createLanguagePicker(primitives);
 	const ReminderPicker = createReminderPicker(primitives);
-	const ExtraPicker = createExtraPicker(primitives);
+	const TogglePicker = createTogglePicker(primitives);
 	return function ThinkingLanguageCard(props: Binding & { view?: string }): unknown {
 		const settings = useSettings(props.doc);
 		if (props.view === "summary") return null;
 		const binding = { doc: props.doc, t: props.t, settings };
-		// Turning the reminder off stops both injections, so the extra-injection
-		// control greys out instead of accepting a value that cannot take effect.
-		// 提醒关闭时两处注入都会停，因此额外注入控件置灰，而不是让一个不生效的取值可选。
 		const reminderOff = settings.reminderMinutes < 0;
+		const toggleRow = (field: typeof FIELD_EXTRA | typeof FIELD_ENHANCED, disabled: boolean) => {
+			const extra = field === FIELD_EXTRA;
+			return h(
+				"div",
+				{ className: disabled ? "dsh_desk_lang_row dsh_desk_lang_row_disabled" : "dsh_desk_lang_row" },
+				h(
+					"div",
+					{ className: "dsh_desk_lang_text" },
+					h("div", { className: "dsh_desk_lang_title" }, props.t(extra ? "extraHeading" : "enhancedHeading")),
+					h("div", { className: "dsh_desk_lang_desc" }, props.t(extra ? "extraDescription" : "enhancedDescription"))
+				),
+				h(TogglePicker, { ...binding, field, disabled })
+			);
+		};
 		return h(
 			"div",
 			null,
@@ -443,17 +458,8 @@ export function createConfigCard(primitives: UiPrimitives | undefined): (props: 
 				),
 				h(ReminderPicker, binding)
 			),
-			h(
-				"div",
-				{ className: reminderOff ? "dsh_desk_lang_row dsh_desk_lang_row_disabled" : "dsh_desk_lang_row" },
-				h(
-					"div",
-					{ className: "dsh_desk_lang_text" },
-					h("div", { className: "dsh_desk_lang_title" }, props.t("extraHeading")),
-					h("div", { className: "dsh_desk_lang_desc" }, props.t("extraDescription"))
-				),
-				h(ExtraPicker, { ...binding, disabled: reminderOff })
-			)
+			toggleRow(FIELD_EXTRA, reminderOff),
+			toggleRow(FIELD_ENHANCED, reminderOff || !settings.extraInjection)
 		);
 	};
 }
